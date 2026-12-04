@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Admin dự án · 609 Foundation</title>
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    .admin-wrap{max-width:950px;margin:auto;padding:55px 25px}
+    .panel{background:#fffdf8;border:1px solid #dfe4dc;border-radius:14px;padding:24px;margin:15px 0}
+    .form-row{display:grid;gap:6px;margin:12px 0}
+    .form-row textarea,.form-row select,.form-row input{padding:12px;border:1px solid #dfe4dc;border-radius:8px;font:inherit;width:100%}
+    .notice,.task-help{font-size:13px;color:#68736e}
+    .preview{margin-top:15px;padding:14px;background:#f2f5f1;border-radius:10px;max-height:300px;overflow:auto}
+    .preview table{width:100%;border-collapse:collapse;font-size:12px}
+    .preview td,.preview th{padding:8px;border-bottom:1px solid #dfe4dc;text-align:left}
+    .error{color:#b15138;font-weight:700}
+  </style>
+</head>
+<body>
+  <header class="site-header"><a class="brand" href="index.html"><span class="brand-mark">609</span><span>Foundation</span></a><nav class="nav-links"><a href="admin.html">Admin nội dung</a><a href="dashboard.html">Dashboard</a></nav></header>
+  <main class="admin-wrap">
+    <p class="eyebrow">Admin workspace · project tasks</p>
+    <h1>Import task từ Excel</h1>
+    <p class="notice">File cần có hai cột bắt buộc: <strong>Tên task</strong> và <strong>Mô tả</strong>. Có thể thêm cột Trạng thái và Tiến độ.</p>
+    <section class="panel">
+      <form id="taskForm">
+        <div class="form-row"><label>Chọn dự án</label><select id="projectSelect" required></select></div>
+        <div class="form-row"><label>Chọn file .xlsx, .xls hoặc .csv</label><input id="taskFile" type="file" accept=".xlsx,.xls,.csv,text/csv"></div>
+        <div id="importMessage" class="task-help"></div><div id="preview" class="preview" hidden></div>
+        <div class="form-row"><label>Danh sách task đã đọc</label><textarea id="tasks" rows="16" required></textarea></div>
+        <p class="task-help">Trạng thái: todo, doing, done. Tiến độ: 0 đến 100.</p>
+        <button class="btn btn-primary">Lưu task và cập nhật tiến độ</button>
+      </form>
+    </section>
+  </main>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" integrity="sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script>
+    let projects=[];
+    const select=document.querySelector('#projectSelect'), tasks=document.querySelector('#tasks'), fileInput=document.querySelector('#taskFile'), preview=document.querySelector('#preview'), message=document.querySelector('#importMessage');
+    const esc=function(value){return String(value||'').replace(/[&<>"]/g,function(char){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[char]})};
+    async function load(){const response=await fetch('/api/projects');const data=await response.json();if(!response.ok)throw Error(data.error||'Không tải được dự án.');projects=data.projects||[];select.innerHTML=projects.map(function(p){return '<option value="'+p.id+'">'+esc(p.code)+' · '+esc(p.title)+'</option>'}).join('');fill()}
+    function fill(){const project=projects.find(function(item){return item.id===select.value})||projects[0];if(project)tasks.value=JSON.stringify((project.tasks||[]).map(function(item){return {id:item.id,title:item.title,details:item.details,status:item.status,progress:item.progress}}),null,2)}
+    select.onchange=fill;
+    function csvRows(text){const rows=[],lines=text.split(/\r?\n/);for(const line of lines){if(!line.trim())continue;const cells=[];let value='',quoted=false;for(let i=0;i<line.length;i++){const char=line[i];if(char==='"'){if(quoted&&line[i+1]==='"'){value+='"';i++}else quoted=!quoted}else if(char===','&&!quoted){cells.push(value.trim());value=''}else value+=char}cells.push(value.trim());rows.push(cells)}return rows}
+    async function xlsxRows(file){if(!window.XLSX)throw Error('Chưa tải được bộ đọc Excel. Hãy thử tải lại trang hoặc dùng CSV UTF-8.');const workbook=XLSX.read(await file.arrayBuffer(),{type:'array'});const sheet=workbook.Sheets[workbook.SheetNames[0]];return XLSX.utils.sheet_to_json(sheet,{header:1,defval:''})}
+    function toTasks(rows){if(!rows.length)throw Error('File không có dữ liệu.');const headers=rows[0].map(function(value){return String(value).toLowerCase().trim()});const title=headers.findIndex(function(h){return ['tên task','tên','task','title'].includes(h)}),details=headers.findIndex(function(h){return ['mô tả','mô tả task','description','details'].includes(h)}),status=headers.findIndex(function(h){return ['trạng thái','status'].includes(h)}),progress=headers.findIndex(function(h){return ['tiến độ','progress'].includes(h)});if(title<0||details<0)throw Error('Thiếu cột Tên task hoặc Mô tả.');return rows.slice(1).map(function(row){const value=Number(progress>=0?row[progress]||0:0);return {title:String(row[title]||'').trim(),details:String(row[details]||'').trim(),status:['todo','doing','done'].includes(String(status>=0?row[status]||'':'').trim())?String(row[status]).trim():'todo',progress:Math.max(0,Math.min(100,Number.isFinite(value)?value:0))}}).filter(function(item){return item.title})}
+    function showPreview(items){tasks.value=JSON.stringify(items,null,2);preview.hidden=false;preview.innerHTML='<table><thead><tr><th>Tên task</th><th>Mô tả</th><th>Trạng thái</th><th>Tiến độ</th></tr></thead><tbody>'+items.map(function(item){return '<tr><td>'+esc(item.title)+'</td><td>'+esc(item.details)+'</td><td>'+esc(item.status)+'</td><td>'+item.progress+'%</td></tr>'}).join('')+'</tbody></table>';message.textContent='Đã đọc '+items.length+' task. Kiểm tra trước khi lưu.';message.className='task-help'}
+    fileInput.onchange=async function(event){const file=event.target.files&&event.target.files[0];if(!file)return;try{message.textContent='Đang đọc file...';const rows=file.name.toLowerCase().endsWith('.csv')?csvRows(await file.text()):await xlsxRows(file);showPreview(toTasks(rows))}catch(error){preview.hidden=true;message.textContent=error.message;message.className='error'}}
+    document.querySelector('#taskForm').onsubmit=async function(event){event.preventDefault();try{const project=projects.find(function(item){return item.id===select.value});const response=await fetch('/api/admin/projects/'+project.id+'/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tasks:JSON.parse(tasks.value)})});const data=await response.json();if(!response.ok)throw Error(data.error||'Không lưu được task.');alert('Đã lưu. Tiến độ mới: '+data.project.progress+'%');await load()}catch(error){alert(error.message)}};
+    load().catch(function(error){message.textContent=error.message;message.className='error'});
+  </script>
+</body>
+</html>
